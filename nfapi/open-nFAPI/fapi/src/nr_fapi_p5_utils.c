@@ -785,14 +785,31 @@ void copy_config_request(const nfapi_nr_config_request_scf_t *src, nfapi_nr_conf
     uint8_t cyclicprefix = 1;
     // 3GPP 38.211 Table 4.3.2.1 & Table 4.3.2.2
     uint8_t number_of_symbols_per_slot = cyclicprefix ? 14 : 12;
-    dst->tdd_table.max_tdd_periodicity_list = (nfapi_nr_max_tdd_periodicity_t *)malloc(slotsperframe[dst->ssb_config.scs_common.value]
-                                                                                       * sizeof(nfapi_nr_max_tdd_periodicity_t));
 
-    for (int i = 0; i < slotsperframe[dst->ssb_config.scs_common.value]; i++) {
+    /* The TDD table has one entry per slot of the data carrier, so its length
+     * follows the carrier numerology and not ssb_config.scs_common. The two
+     * differ whenever the SSB cannot use the carrier SCS, as for a 60 kHz FR1
+     * carrier whose SSB is at 30 kHz: sizing by scs_common would allocate half
+     * the entries the sender filled in, and readers indexing by slot number
+     * would run off the end. carrier_config.dl_grid_size is only non-zero for
+     * the numerology in use, so its highest populated index is the carrier. */
+    uint8_t carrier_mu = src->ssb_config.scs_common.value;
+    for (int mu = 4; mu >= 0; mu--) {
+      if (src->carrier_config.dl_grid_size[mu].value > 0) {
+        carrier_mu = mu;
+        break;
+      }
+    }
+    const uint8_t num_tdd_slots = slotsperframe[carrier_mu];
+
+    dst->tdd_table.max_tdd_periodicity_list =
+        (nfapi_nr_max_tdd_periodicity_t *)malloc(num_tdd_slots * sizeof(nfapi_nr_max_tdd_periodicity_t));
+
+    for (int i = 0; i < num_tdd_slots; i++) {
       dst->tdd_table.max_tdd_periodicity_list[i].max_num_of_symbol_per_slot_list =
           (nfapi_nr_max_num_of_symbol_per_slot_t *)malloc(number_of_symbols_per_slot * sizeof(nfapi_nr_max_num_of_symbol_per_slot_t));
     }
-    for (int i = 0; i < slotsperframe[dst->ssb_config.scs_common.value]; i++) { // TODO check right number of slots
+    for (int i = 0; i < num_tdd_slots; i++) {
       for (int k = 0; k < number_of_symbols_per_slot; k++) { // TODO can change?
         COPY_TLV(dst->tdd_table.max_tdd_periodicity_list[i].max_num_of_symbol_per_slot_list[k].slot_config,
                  src->tdd_table.max_tdd_periodicity_list[i].max_num_of_symbol_per_slot_list[k].slot_config);
