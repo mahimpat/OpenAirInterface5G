@@ -1115,7 +1115,7 @@ static int tda_cmp(const void *tda_a, const void *tda_b)
 /* \brief Set up a list of time domain allocations as suitable for the TDD
  * pattern. This will be used by get_num_ul_tda(), which requires a specific
  * ordering, hence we qsort() the list at the end according to tda_cmp(). */
-void nr_rrc_config_ul_tda(NR_ServingCellConfigCommon_t *scc, int min_fb_delay, nr_srs_type_t do_SRS)
+void nr_rrc_config_ul_tda(NR_ServingCellConfigCommon_t *scc, int min_fb_delay, nr_srs_type_t do_SRS, bool add_mini_slot)
 {
   NR_PUSCH_TimeDomainResourceAllocationList_t *tda_list =
       scc->uplinkConfigCommon->initialUplinkBWP->pusch_ConfigCommon->choice.setup->pusch_TimeDomainAllocationList;
@@ -1206,6 +1206,15 @@ void nr_rrc_config_ul_tda(NR_ServingCellConfigCommon_t *scc, int min_fb_delay, n
       tda = set_TimeDomainResourceAllocation(k2_msg3, get_SLIV(0, 13));
       asn1cSeqAdd(&tda_list->list, tda);
     }
+  }
+
+  /* Mini-slot UL TDA: 4-symbol PUSCH typeB for URLLC UEs (TS 38.214 §6.1.2.1).
+   * Added at the end; tda_cmp sorts same-k2 entries from largest to smallest symbols,
+   * so 4-symbol will appear after 13-symbol in the sorted list. */
+  if (add_mini_slot && tda_list->list.count < 16) {
+    tda = set_TimeDomainResourceAllocation(k2, get_SLIV(0, 4));
+    asn1cSeqAdd(&tda_list->list, tda);
+    LOG_I(NR_MAC, "UL mini-slot TDA added: k2=%d S=0 L=4 (4-symbol typeB PUSCH)\n", k2);
   }
 
   AssertFatal(tda_list->list.count <= 16, "cannot reach all UL slots with current TDD configuration\n");
@@ -3118,11 +3127,60 @@ void free_SIB19_NR(NR_BCCH_DL_SCH_Message_t *sib19)
   ASN_STRUCT_FREE(asn_DEF_NR_BCCH_DL_SCH_Message, sib19);
 }
 
-static NR_PhysicalCellGroupConfig_t *configure_phy_cellgroup(void)
+/// Returns the SPS-Config periodicity enum for a given period in ms (TS 38.331 §6.3.2).
+static long get_sps_periodicity_enum(int period_ms)
+{
+  switch (period_ms) {
+    case 10:
+      return NR_SPS_Config__periodicity_ms10;
+    case 20:
+      return NR_SPS_Config__periodicity_ms20;
+    case 32:
+      return NR_SPS_Config__periodicity_ms32;
+    case 40:
+      return NR_SPS_Config__periodicity_ms40;
+    case 64:
+      return NR_SPS_Config__periodicity_ms64;
+    case 80:
+      return NR_SPS_Config__periodicity_ms80;
+    case 128:
+      return NR_SPS_Config__periodicity_ms128;
+    case 160:
+      return NR_SPS_Config__periodicity_ms160;
+    case 320:
+      return NR_SPS_Config__periodicity_ms320;
+    case 640:
+      return NR_SPS_Config__periodicity_ms640;
+    default:
+      AssertFatal(false, "Invalid SPS periodicity %d ms (valid: 10/20/32/40/64/80/128/160/320/640)\n", period_ms);
+      return NR_SPS_Config__periodicity_ms10;
+  }
+}
+
+/// Build a DL SPS-Config IE for inclusion in BWP-DownlinkDedicated.
+static NR_SetupRelease_SPS_Config_t *configure_sps_config(int period_ms)
+{
+  NR_SetupRelease_SPS_Config_t *sr = calloc(1, sizeof(*sr));
+  AssertFatal(sr, "OOM\n");
+  sr->present = NR_SetupRelease_SPS_Config_PR_setup;
+  sr->choice.setup = calloc(1, sizeof(*sr->choice.setup));
+  AssertFatal(sr->choice.setup, "OOM\n");
+  sr->choice.setup->periodicity = get_sps_periodicity_enum(period_ms);
+  sr->choice.setup->nrofHARQ_Processes = 8;
+  return sr;
+}
+
+static NR_PhysicalCellGroupConfig_t *configure_phy_cellgroup(rnti_t cs_rnti)
 {
   NR_PhysicalCellGroupConfig_t *physicalCellGroupConfig = calloc(1, sizeof(*physicalCellGroupConfig));
   AssertFatal(physicalCellGroupConfig != NULL, "Couldn't allocate physicalCellGroupConfig. Out of memory!\n");
   physicalCellGroupConfig->pdsch_HARQ_ACK_Codebook = NR_PhysicalCellGroupConfig__pdsch_HARQ_ACK_Codebook_dynamic;
+  if (cs_rnti != 0) {
+    physicalCellGroupConfig->cs_RNTI = calloc(1, sizeof(*physicalCellGroupConfig->cs_RNTI));
+    AssertFatal(physicalCellGroupConfig->cs_RNTI, "OOM\n");
+    physicalCellGroupConfig->cs_RNTI->present = NR_SetupRelease_RNTI_Value_PR_setup;
+    physicalCellGroupConfig->cs_RNTI->choice.setup = cs_rnti;
+  }
   return physicalCellGroupConfig;
 }
 
@@ -3842,7 +3900,10 @@ NR_CellGroupConfig_t *get_initial_cellGroupConfig(int uid,
   /* mac CellGroup Config */
   cellGroupConfig->mac_CellGroupConfig = configure_mac_cellgroup(&configuration->timer_config);
 
-  cellGroupConfig->physicalCellGroupConfig = configure_phy_cellgroup();
+  /* Assign a CS-RNTI for DL SPS: use a dedicated range (0x4001..0x4FFF) based on UID
+   * so it cannot collide with dynamically allocated C-RNTIs. */
+  const rnti_t cs_rnti = (configuration->sps_periodicity > 0) ? (rnti_t)(0x4001 + uid) : 0;
+  cellGroupConfig->physicalCellGroupConfig = configure_phy_cellgroup(cs_rnti);
 
   cellGroupConfig->spCellConfig = spCellConfig;
 
@@ -4066,7 +4127,8 @@ NR_CellGroupConfig_t *get_default_secondaryCellGroup(const NR_ServingCellConfigC
   /* rlc_BearerToAddModList is handled outside */
 
   secondaryCellGroup->mac_CellGroupConfig = configure_mac_cellgroup(&configuration->timer_config);
-  secondaryCellGroup->physicalCellGroupConfig = configure_phy_cellgroup();
+  const rnti_t scg_cs_rnti = (configuration->sps_periodicity > 0) ? (rnti_t)(0x4001 + uid) : 0;
+  secondaryCellGroup->physicalCellGroupConfig = configure_phy_cellgroup(scg_cs_rnti);
   secondaryCellGroup->spCellConfig = calloc(1, sizeof(*secondaryCellGroup->spCellConfig));
   secondaryCellGroup->spCellConfig->servCellIndex = calloc(1, sizeof(*secondaryCellGroup->spCellConfig->servCellIndex));
   *secondaryCellGroup->spCellConfig->servCellIndex = servCellIndex;
@@ -4093,7 +4155,8 @@ NR_CellGroupConfig_t *get_default_secondaryCellGroup(const NR_ServingCellConfigC
   configDedicated->initialDownlinkBWP = calloc(1, sizeof(*configDedicated->initialDownlinkBWP));
   configDedicated->initialDownlinkBWP->pdcch_Config = NULL;
   configDedicated->initialDownlinkBWP->pdsch_Config = config_pdsch(bitmap, 0, configuration);
-  configDedicated->initialDownlinkBWP->sps_Config = NULL; // calloc(1,sizeof(struct NR_SetupRelease_SPS_Config));
+  configDedicated->initialDownlinkBWP->sps_Config =
+      (configuration->sps_periodicity > 0) ? configure_sps_config(configuration->sps_periodicity) : NULL;
 
   configDedicated->initialDownlinkBWP->radioLinkMonitoringConfig = NULL;
 

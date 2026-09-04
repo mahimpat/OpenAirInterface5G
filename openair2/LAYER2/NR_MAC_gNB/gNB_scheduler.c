@@ -228,11 +228,13 @@ void gNB_dlsch_ulsch_scheduler(module_id_t module_idP, frame_t frame, slot_t slo
 
   // This schedules the DCI for Uplink and subsequently PUSCH
   start_meas(&gNB->schedule_ulsch);
+  nr_schedule_sps_ul(module_idP, frame, slot, &sched_info->UL_dci_req);
   nr_schedule_ulsch(module_idP, frame, slot, &sched_info->UL_dci_req);
   stop_meas(&gNB->schedule_ulsch);
 
   // This schedules the DCI for Downlink and PDSCH
   start_meas(&gNB->schedule_dlsch);
+  nr_schedule_sps_dl(module_idP, frame, slot, &sched_info->DL_req, &sched_info->TX_req);
   nr_schedule_ue_spec(module_idP, frame, slot, &sched_info->DL_req, &sched_info->TX_req);
   stop_meas(&gNB->schedule_dlsch);
 

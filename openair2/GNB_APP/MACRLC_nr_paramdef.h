@@ -56,6 +56,15 @@
 #define MACRLC_STATS_MAX_UE                  "stats_max_ue"
 #define MACRLC_SPATIAL_STREAM_IDX            "spatial_stream_index"
 
+/* TSN/URLLC scheduler parameters */
+#define MACRLC_SPS_PERIODICITY "sps_periodicity"
+#define MACRLC_MINI_SLOT_5QI_THRESHOLD "mini_slot_5qi_threshold"
+#define MACRLC_CG_UL_PERIODICITY "cg_ul_periodicity"
+#define MACRLC_TSCAI_DL_PERIOD_US "tscai_dl_period_us"
+#define MACRLC_TSCAI_DL_BAT_NS "tscai_dl_bat_ns"
+#define MACRLC_TSCAI_UL_PERIOD_US "tscai_ul_period_us"
+#define MACRLC_TSCAI_UL_BAT_NS "tscai_ul_bat_ns"
+
 #define HLP_MACRLC_UL_PRBBLACK "SNR threshold to decide whether a PRB will be blacklisted or not"
 #define HLP_MACRLC_DL_BLER_UP "Upper threshold of BLER to decrease DL MCS"
 #define HLP_MACRLC_DL_BLER_LO "Lower threshold of BLER to increase DL MCS"
@@ -127,6 +136,13 @@
   {MACRLC_STATS_MAX_UE,                HLP_MACRLC_STATS_MAX_UE,  0, .iptr=NULL,   .defintval=8,               TYPE_INT,     0}, \
   {MACRLC_SPATIAL_STREAM_IDX,          HLP_MACRLC_SPATIAL_STREAM_INDEX, \
                                                                                0, .uptr=NULL,   .defintarrayval=0,          TYPE_INTARRAY,0}, \
+  {MACRLC_SPS_PERIODICITY,             "DL SPS periodicity ms (0=off)",   0, .iptr=NULL,   .defintval=0,               TYPE_INT,     0}, \
+  {MACRLC_MINI_SLOT_5QI_THRESHOLD,     "mini-slot scheduling 5QI thr",    0, .iptr=NULL,   .defintval=0,               TYPE_INT,     0}, \
+  {MACRLC_CG_UL_PERIODICITY,           "UL CG periodicity ms (0=off)",    0, .iptr=NULL,   .defintval=0,               TYPE_INT,     0}, \
+  {MACRLC_TSCAI_DL_PERIOD_US,          "TSCAI DL flow period us",         0, .iptr=NULL,   .defintval=0,               TYPE_INT,     0}, \
+  {MACRLC_TSCAI_DL_BAT_NS,            "TSCAI DL burst arrival time ns",  0, .iptr=NULL,   .defintval=0,               TYPE_INT,     0}, \
+  {MACRLC_TSCAI_UL_PERIOD_US,          "TSCAI UL flow period us",         0, .iptr=NULL,   .defintval=0,               TYPE_INT,     0}, \
+  {MACRLC_TSCAI_UL_BAT_NS,            "TSCAI UL burst arrival time ns",  0, .iptr=NULL,   .defintval=0,               TYPE_INT,     0}, \
 }
 // clang-format off
 
@@ -174,6 +190,13 @@
   { .s2 =  { config_check_intrange, {-1280, 0}} }, /* PUCCH RSSI threshold range */ \
   { .s5 = { NULL } }, \
   { .s2 = { NULL } }, /* Spatial stream index */ \
+  { .s5 = { NULL } }, /* sps_periodicity */ \
+  { .s5 = { NULL } }, /* mini_slot_5qi_threshold */ \
+  { .s5 = { NULL } }, /* cg_ul_periodicity */ \
+  { .s5 = { NULL } }, /* tscai_dl_period_us */ \
+  { .s5 = { NULL } }, /* tscai_dl_bat_ns */ \
+  { .s5 = { NULL } }, /* tscai_ul_period_us */ \
+  { .s5 = { NULL } }, /* tscai_ul_bat_ns */ \
 }
 
 /*---------------------------------------------------------------------------------------------------------------------------------------------------------*/

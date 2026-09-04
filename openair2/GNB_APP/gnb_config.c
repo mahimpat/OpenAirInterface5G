@@ -1555,6 +1555,22 @@ void RCconfig_nr_macrlc(configmodule_interface_t *cfg)
   config.disable_harq = *GNBParamList.paramarray[0][GNB_DISABLE_HARQ_IDX].iptr;
   config.num_dlharq = *GNBParamList.paramarray[0][GNB_NUM_DL_HARQ_IDX].iptr;
   config.num_ulharq =  *GNBParamList.paramarray[0][GNB_NUM_UL_HARQ_IDX].iptr;
+  /* TSN/URLLC scheduler params live in MACRLCs section — read from MacRLC_ParamList */
+  if (MacRLC_ParamList.numelt > 0) {
+    const paramdef_t *mrlc = MacRLC_ParamList.paramarray[0];
+    const int mrlc_np = sizeofArray(MacRLC_Params);
+    config.sps_periodicity = *gpd(mrlc, mrlc_np, MACRLC_SPS_PERIODICITY)->iptr;
+    config.mini_slot_5qi_threshold = *gpd(mrlc, mrlc_np, MACRLC_MINI_SLOT_5QI_THRESHOLD)->iptr;
+    config.cg_ul_periodicity = *gpd(mrlc, mrlc_np, MACRLC_CG_UL_PERIODICITY)->iptr;
+    config.tscai_dl_period_us = *gpd(mrlc, mrlc_np, MACRLC_TSCAI_DL_PERIOD_US)->iptr;
+    config.tscai_dl_bat_ns = *gpd(mrlc, mrlc_np, MACRLC_TSCAI_DL_BAT_NS)->iptr;
+    config.tscai_ul_period_us = *gpd(mrlc, mrlc_np, MACRLC_TSCAI_UL_PERIOD_US)->iptr;
+    config.tscai_ul_bat_ns = *gpd(mrlc, mrlc_np, MACRLC_TSCAI_UL_BAT_NS)->iptr;
+  }
+  if (config.tscai_dl_period_us > 0)
+    LOG_I(GNB_APP, "TSCAI DL: BAT=%d ns, period=%d us\n", config.tscai_dl_bat_ns, config.tscai_dl_period_us);
+  if (config.tscai_ul_period_us > 0)
+    LOG_I(GNB_APP, "TSCAI UL: BAT=%d ns, period=%d us\n", config.tscai_ul_bat_ns, config.tscai_ul_period_us);
   if (config.disable_harq)
     LOG_W(GNB_APP, "\"disable_harq\" is a REL17 feature and is incompatible with REL15 and REL16 UEs!\n");
   LOG_I(GNB_APP,

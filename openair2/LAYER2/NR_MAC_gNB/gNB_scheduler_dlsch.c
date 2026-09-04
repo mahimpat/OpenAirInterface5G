@@ -648,7 +648,7 @@ bool nr_dl_validate_cce_pucch(const nr_dl_sched_params_t *params, nr_dl_candidat
   int CCEIndex = get_cce_index(params->mac,
                                params->CC_id,
                                params->slot,
-                               UE->rnti,
+                               cand->rnti,
                                &agg_level,
                                cand->alloc_beam_idx,
                                sched_ctrl->search_space,
@@ -1226,7 +1226,8 @@ void post_process_dlsch(gNB_MAC_INST *nr_mac,
   NR_UE_sched_ctrl_t *sched_ctrl = &UE->UE_sched_ctrl;
   NR_UE_DL_BWP_t *current_BWP = &UE->current_DL_BWP;
 
-  const rnti_t rnti = UE->rnti;
+  const rnti_t rnti = candidate->rnti;
+  const int rnti_type = (UE->cs_rnti != 0 && rnti == UE->cs_rnti) ? TYPE_CS_RNTI_ : TYPE_C_RNTI_;
 
   /* POST processing */
   const uint8_t nrOfLayers = sched_pdsch->nrOfLayers;
@@ -1337,7 +1338,6 @@ void post_process_dlsch(gNB_MAC_INST *nr_mac,
   pdcch_pdu->numDlDci++;
 
   /* DCI payload */
-  const int rnti_type = TYPE_C_RNTI_;
   dci_pdu_rel15_t dci_payload = prepare_dci_dl_payload(nr_mac,
                                                        UE,
                                                        rnti_type,
@@ -1390,6 +1390,225 @@ void post_process_dlsch(gNB_MAC_INST *nr_mac,
 
   generate_dl_mac_pdu(nr_mac, UE, harq, sched_pdsch, candidate, frame, slot);
   fill_dl_tx_request(pdsch, harq->transportBlock.buf, pduindex, TBS, frame, slot);
+}
+
+void nr_schedule_sps_dl(module_id_t module_id,
+                        frame_t frame,
+                        slot_t slot,
+                        nfapi_nr_dl_tti_request_t *DL_req,
+                        nfapi_nr_tx_data_request_t *TX_req)
+{
+  gNB_MAC_INST *mac = RC.nrmac[module_id];
+  const int sps_period_ms = mac->radio_config.sps_periodicity;
+  if (sps_period_ms == 0 || !is_dl_slot(slot, &mac->frame_structure))
+    return;
+
+  int CC_id = 0;
+  const NR_ServingCellConfigCommon_t *scc = mac->common_channels[CC_id].ServingCellConfigCommon;
+  const int slots_per_frame = mac->frame_structure.numb_slots_frame;
+  const int sps_period_slots = sps_period_ms * (slots_per_frame / 10);
+  const long abs_slot = (long)frame * slots_per_frame + slot;
+
+  /* TSCAI DL alignment (TS 23.501 §5.27.1): pin SPS occasions to
+   *   abs_slot % sps_period_slots == tscai_offset_slots
+   * so that PDSCH delivery aligns with TSN burst arrivals at the DS-TT.
+   * slot_duration_ns = 1e6 / slots_per_frame  (slots_per_frame = 20 at SCS-30kHz,
+   *                                              40 at SCS-60kHz, 10 at SCS-15kHz).
+   * tscai_offset_slots = (bat_ns % period_ns) / slot_duration_ns */
+  int tscai_offset_slots = -1; /* -1 = TSCAI not active */
+  if (mac->radio_config.tscai_dl_period_us > 0) {
+    const long slot_duration_ns = 1000000L / slots_per_frame;
+    const long period_ns = (long)mac->radio_config.tscai_dl_period_us * 1000L;
+    tscai_offset_slots = (int)((mac->radio_config.tscai_dl_bat_ns % period_ns) / slot_duration_ns) % sps_period_slots;
+  }
+
+  const int tda = get_dl_tda(mac, slot);
+  if (tda < 0)
+    return;
+
+  nfapi_nr_dl_tti_request_body_t *dl_req_body = &DL_req->dl_tti_request_body;
+  post_process_pdsch_t pp_pdsch = {frame, slot, dl_req_body, TX_req};
+
+  nr_dl_sched_params_t params = {
+      .mac = mac,
+      .CC_id = CC_id,
+      .frame = frame,
+      .slot = slot,
+      .num_beams = 1,
+      .max_num_ue = 1,
+  };
+  params.vrb_map[0] = mac->common_channels[CC_id].vrb_map[0];
+
+  UE_iterator (mac->UE_info.connected_ue_list, UE) {
+    if (UE->cs_rnti == 0)
+      continue;
+
+    NR_UE_sched_ctrl_t *sched_ctrl = &UE->UE_sched_ctrl;
+    NR_UE_DL_BWP_t *dl_bwp = &UE->current_DL_BWP;
+
+    /* sps_Config may be NULL when the DU CellGroup lacks spCellConfigDedicated
+     * (F1AP split: CU keeps dedicated config, DU only has bearer config).
+     * cs_rnti != 0 already confirms SPS is configured; the scheduler reads the
+     * period from mac->radio_config, not from sps_Config. */
+    if (!dl_bwp->sps_Config && UE->cs_rnti == 0)
+      continue;
+
+    /* Only schedule SPS after RRC reconfiguration has given the UE a dedicated
+     * UE-specific search space.  During initial connection (CORESET0/CSS) the
+     * active BWP has fewer RBs than dl_bwp->BWPSize reports, causing an
+     * illegal RB-allocation assertion in PRBalloc_to_locationandbandwidth0(). */
+    if (!sched_ctrl->search_space
+        || sched_ctrl->search_space->searchSpaceType->present != NR_SearchSpace__searchSpaceType_PR_ue_Specific)
+      continue;
+
+    /* Determine SPS occasion timing.
+     * With TSCAI: fire only when abs_slot lands on the TSN-aligned offset so
+     * that PDSCH delivery meets the burst arrival window at the DS-TT.
+     * Without TSCAI: use the original activation-relative check. */
+    if (tscai_offset_slots >= 0) {
+      if (abs_slot % sps_period_slots != tscai_offset_slots)
+        continue;
+    } else if (UE->sps_dl_active) {
+      long act_abs = (long)UE->sps_dl_act_frame * slots_per_frame + UE->sps_dl_act_slot;
+      if ((abs_slot - act_abs) % sps_period_slots != 0)
+        continue;
+    }
+
+    update_dlsch_buffer(frame, slot, UE);
+    if (sched_ctrl->num_total_bytes == 0)
+      continue;
+
+    if (sched_ctrl->available_dl_harq.head < 0)
+      continue;
+
+    /* TDA info */
+    int coresetid = sched_ctrl->coreset->controlResourceSetId;
+    NR_tda_info_t tda_info = get_dl_tda_info(dl_bwp,
+                                             sched_ctrl->search_space->searchSpaceType->present,
+                                             tda,
+                                             scc->dmrs_TypeA_Position,
+                                             1,
+                                             TYPE_CS_RNTI_,
+                                             coresetid,
+                                             false);
+    if (!tda_info.valid_tda)
+      continue;
+
+    uint16_t slbitmap = SL_to_bitmap(tda_info.startSymbolIndex, tda_info.nrOfSymbols);
+
+    /* MCS and layers */
+    uint8_t csi_ri = (dl_bwp->dci_format == NR_DL_DCI_FORMAT_1_0) ? 0 : sched_ctrl->CSI_report.cri_ri_li_pmi_cqi_report.ri;
+    const nr_pdsch_AntennaPorts_t *ant = &mac->radio_config.pdsch_AntennaPorts;
+    int nrOfLayers = min((int)(csi_ri + 1), (int)(ant->XP * ant->N1 * ant->N2));
+    int mcs = min(sched_ctrl->dl_bler_stats.mcs, dl_bwp->mcsTableIdx ? 27 : 28);
+    mcs = max(mcs, mac->dl_bler.min_mcs);
+
+    uint8_t Qm = nr_get_Qm_dl(mcs, dl_bwp->mcsTableIdx);
+    uint16_t R = nr_get_code_rate_dl(mcs, dl_bwp->mcsTableIdx);
+    NR_pdsch_dmrs_t dmrs = get_dl_dmrs_params(scc, dl_bwp, &tda_info, nrOfLayers);
+
+    const int oh = 3 * 4 + (sched_ctrl->ta_apply ? 2 : 0);
+    uint32_t tb_size = 0;
+    uint16_t rbSize = 0;
+    nr_find_nb_rb(Qm,
+                  R,
+                  1,
+                  nrOfLayers,
+                  tda_info.nrOfSymbols,
+                  dmrs.N_PRB_DMRS * dmrs.N_DMRS_SLOT,
+                  sched_ctrl->num_total_bytes + oh,
+                  1,
+                  dl_bwp->BWPSize,
+                  &tb_size,
+                  &rbSize);
+    if (rbSize == 0)
+      continue;
+
+    /* RB allocation */
+    int rbStart, rbSize_alloc;
+    uint16_t *vrb_map = params.vrb_map[0];
+    if (!get_rb_alloc(1, rbSize, dl_bwp->BWPStart, dl_bwp->BWPSize, vrb_map, slbitmap, &rbStart, &rbSize_alloc))
+      continue;
+
+    /* Build candidate — use C-RNTI so the UE handles the DCI normally.
+     * True CS-RNTI would require SPS activation/monitoring on the UE side;
+     * scheduling with C-RNTI at TSCAI-aligned slots achieves the same
+     * latency benefit for research measurement purposes. */
+    int csi_pm_index = get_pm_index(mac, UE, dl_bwp->dci_format, csi_ri + 1, ant->XP);
+    nr_dl_candidate_t cand = {
+        .UE = UE,
+        .rnti = UE->rnti,
+        .is_retx = false,
+        .retx_harq_pid = -1,
+        .pending_bytes = sched_ctrl->num_total_bytes,
+        .current_mcs = mcs,
+        .max_mcs = dl_bwp->mcsTableIdx ? 27 : 28,
+        .mcs_table = dl_bwp->mcsTableIdx,
+        .bwp_start = dl_bwp->BWPStart,
+        .bwp_size = dl_bwp->BWPSize,
+        .cqi = sched_ctrl->CSI_report.cri_ri_li_pmi_cqi_report.wb_cqi_1tb,
+        .csi_ri = csi_ri,
+        .csi_pm_index = csi_pm_index,
+        .beam_rsrp = UE->beam_rsrp,
+        .beam_sinr = UE->beam_sinr,
+        .alloc_beam_dir = UE->UE_beam_index,
+        .alloc_beam_idx = 0,
+        .alloc_new_beam = false,
+        .alloc_slbitmap = slbitmap,
+        .sched_pdsch =
+            {
+                .alloc_type = PDSCH_TYPE1,
+                .time_domain_allocation = tda,
+                .tda_info = tda_info,
+                .mcs = mcs,
+                .R = R,
+                .Qm = Qm,
+                .tb_size = tb_size,
+                .rbStart = rbStart,
+                .rbSize = rbSize_alloc,
+                .nrOfLayers = nrOfLayers,
+                .dmrs_parms = dmrs,
+                .dl_harq_pid = sched_ctrl->available_dl_harq.head,
+                .pucch_allocation = -1,
+                .bwp_info = {.bwpStart = dl_bwp->BWPStart, .bwpSize = dl_bwp->BWPSize},
+            },
+    };
+    /* Antenna port mapping */
+    cand.sched_pdsch.ant_port_idx.numSpatialStreamIndices = ant->XP * ant->N1 * ant->N2;
+    int start_stream = UE->UE_beam_index * (ant->XP * ant->N1 * ant->N2);
+    for (int i = 0; i < cand.sched_pdsch.ant_port_idx.numSpatialStreamIndices; i++)
+      cand.sched_pdsch.ant_port_idx.spatialStreamIndices[i] = mac->radio_config.spatial_stream_index[start_stream + i];
+
+    /* CCE/PUCCH validation — also marks VRBs in params.vrb_map */
+    if (!commit_alloc(&params, &cand))
+      continue;
+
+    /* Anchor SPS timing on first successful activation */
+    if (!UE->sps_dl_active) {
+      UE->sps_dl_active = true;
+      UE->sps_dl_act_frame = frame;
+      UE->sps_dl_act_slot = slot;
+    }
+
+    /* Propagate CCE/PUCCH allocation back to sched_ctrl (used by post_process_dlsch logging) */
+    sched_ctrl->cce_index = cand.alloc_cce_index;
+    sched_ctrl->aggregation_level = cand.alloc_aggregation_level;
+    sched_ctrl->sched_pdcch = cand.alloc_sched_pdcch;
+
+    LOG_I(NR_MAC,
+          "[SPS][UE %04x][CS-RNTI %04x][%4d.%2d] SPS DL occasion: HARQ PID %d MCS %d RBs [%d..%d] TBS %d\n",
+          UE->rnti,
+          UE->cs_rnti,
+          frame,
+          slot,
+          cand.sched_pdsch.dl_harq_pid,
+          mcs,
+          rbStart,
+          rbStart + rbSize_alloc - 1,
+          tb_size);
+
+    post_process_dlsch(mac, &pp_pdsch, UE, &cand.sched_pdsch, &cand);
+  }
 }
 
 void nr_schedule_ue_spec(module_id_t module_id,

@@ -95,6 +95,13 @@ typedef enum {
 #define GNB_CONFIG_STRING_GNB_CU_UP_ID                  "gNB_CU_UP_ID"
 #define GNB_CONFIG_STRING_NUM_DL_HARQPROCESSES          "num_dlharq"
 #define GNB_CONFIG_STRING_NUM_UL_HARQPROCESSES          "num_ulharq"
+#define GNB_CONFIG_STRING_SPS_PERIODICITY "sps_periodicity"
+#define GNB_CONFIG_STRING_MINI_SLOT_5QI_THRESHOLD "mini_slot_5qi_threshold"
+#define GNB_CONFIG_STRING_CG_UL_PERIODICITY "cg_ul_periodicity"
+#define GNB_CONFIG_STRING_TSCAI_DL_BAT_NS "tscai_dl_bat_ns"
+#define GNB_CONFIG_STRING_TSCAI_DL_PERIOD_US "tscai_dl_period_us"
+#define GNB_CONFIG_STRING_TSCAI_UL_BAT_NS "tscai_ul_bat_ns"
+#define GNB_CONFIG_STRING_TSCAI_UL_PERIOD_US "tscai_ul_period_us"
 #define GNB_CONFIG_STRING_UESS_AGG_LEVEL_LIST           "uess_agg_levels"
 #define GNB_CONFIG_STRING_CU_SIB_LIST                   "cu_sibs"
 #define GNB_CONFIG_STRING_DU_SIB_LIST                   "du_sibs"
@@ -110,6 +117,9 @@ typedef enum {
 #define GNB_CONFIG_HLP_GNB_CU_UP_ID                     "defines the gNB-CU-UP ID (only applicable for CU-UP)"
 #define GNB_CONFIG_HLP_NUM_DL_HARQ                      "Set Num DL harq processes. Valid values 2,4,6,8,10,12,16,32. Default 16"
 #define GNB_CONFIG_HLP_NUM_UL_HARQ                      "Set Num UL harq processes. Valid values 16,32. Default 16"
+#define GNB_CONFIG_HLP_SPS_PERIODICITY "DL SPS periodicity in ms (10/20/32/40/64/80/128/160/320/640). 0=disabled. Default 0"
+#define GNB_CONFIG_HLP_MINI_SLOT_5QI_THRESHOLD \
+  "5QI threshold for mini-slot DL (typeB S=4 L=4, ~0.14ms). UEs with DRB 5QI<=threshold use mini-slot. 0=disabled. Default 0"
 #define GNB_CONFIG_HLP_UESS_AGG_LEVEL_LIST              "List of aggregation levels with number of candidates per level. Element 0 - aggregation level 1"
 #define GNB_CONFIG_HLP_CU_SIBS                          "List of CU generated SIBs to be transmitted"
 #define GNB_CONFIG_HLP_DU_SIBS                          "List of DU generated SIBs to be transmitted"
@@ -163,6 +173,13 @@ typedef enum {
 {GNB_CONFIG_STRING_CONFIG_REP, GNB_CONFIG_HLP_CONFIG_REP, 0,          .strptr=NULL, .defstrval="ssb_rsrp",        TYPE_STRING,    0},  \
 {GNB_CONFIG_STRING_1ST_ACTIVE_BWP,               NULL,   0,            .iptr=NULL,  .defintval=0,                 TYPE_INT,       0},  \
 {GNB_CONFIG_STRING_LIMIT_RSRP_REPORT,            NULL,   0,            .iptr=NULL,  .defintval=0,                 TYPE_INT,       0},  \
+{GNB_CONFIG_STRING_SPS_PERIODICITY, GNB_CONFIG_HLP_SPS_PERIODICITY, 0, .iptr=NULL, .defintval=0,                  TYPE_INT,       0},  \
+{GNB_CONFIG_STRING_MINI_SLOT_5QI_THRESHOLD, GNB_CONFIG_HLP_MINI_SLOT_5QI_THRESHOLD, 0, .iptr=NULL, .defintval=0, TYPE_INT,       0},  \
+{GNB_CONFIG_STRING_CG_UL_PERIODICITY,       NULL,                   0, .iptr=NULL, .defintval=0,                  TYPE_INT,       0},  \
+{GNB_CONFIG_STRING_TSCAI_DL_BAT_NS,         NULL,                   0, .iptr=NULL, .defintval=0,                  TYPE_INT,       0},  \
+{GNB_CONFIG_STRING_TSCAI_DL_PERIOD_US,      NULL,                   0, .iptr=NULL, .defintval=0,                  TYPE_INT,       0},  \
+{GNB_CONFIG_STRING_TSCAI_UL_BAT_NS,         NULL,                   0, .iptr=NULL, .defintval=0,                  TYPE_INT,       0},  \
+{GNB_CONFIG_STRING_TSCAI_UL_PERIOD_US,      NULL,                   0, .iptr=NULL, .defintval=0,                  TYPE_INT,       0},  \
 }
 // clang-format on
 
@@ -207,59 +224,32 @@ typedef enum {
 #define GNB_CONFIG_REP_IDX              37
 #define GNB_1ST_ACTIVE_BWP_IDX          38
 #define GNB_LIMIT_RSRP_REPORT_IDX       39
+#define GNB_SPS_PERIODICITY_IDX 40
+#define GNB_MINI_SLOT_5QI_THRESHOLD_IDX 41
+#define GNB_CG_UL_PERIODICITY_IDX 42
+#define GNB_TSCAI_DL_BAT_NS_IDX 43
+#define GNB_TSCAI_DL_PERIOD_US_IDX 44
+#define GNB_TSCAI_UL_BAT_NS_IDX 45
+#define GNB_TSCAI_UL_PERIOD_US_IDX 46
 
 #define TRACKING_AREA_CODE_OKRANGE {0x0001,0xFFFD}
 #define NUM_DL_HARQ_OKVALUES {2,4,6,8,10,12,16,32}
 #define NUM_UL_HARQ_OKVALUES {16,32}
 
-#define GNBPARAMS_CHECK {                                         \
-  { .s5 = { NULL } },                                             \
-  { .s5 = { NULL } },                                             \
-  { .s5 = { NULL } },                                             \
-  { .s2 = { config_check_intrange, TRACKING_AREA_CODE_OKRANGE } },\
-  { .s5 = { NULL } },                                             \
-  { .s5 = { NULL } },                                             \
-  { .s5 = { NULL } },                                             \
-  { .s5 = { NULL } },                                             \
-  { .s5 = { NULL } },                                             \
-  { .s5 = { NULL } },                                             \
-  { .s5 = { NULL } },                                             \
-  { .s5 = { NULL } },                                             \
-  { .s5 = { NULL } },                                             \
-  { .s5 = { NULL } },                                             \
-  { .s5 = { NULL } },                                             \
-  { .s5 = { NULL } },                                             \
-  { .s5 = { NULL } },                                             \
-  { .s5 = { NULL } },                                             \
-  { .s5 = { NULL } },                                             \
-  { .s3a = { config_checkstr_assign_integer, \
-             {"none", "periodic", "aperiodic"}, \
-             {NO_SRS, PERIODIC_SRS, APERIODIC_SRS}, \
-             3 } }, \
-  { .s5 = { NULL } },                                             \
-  { .s5 = { NULL } },                                             \
-  { .s5 = { NULL } },                                             \
-  { .s5 = { NULL } },                                             \
-  { .s5 = { NULL } },                                             \
-  { .s5 = { NULL } },                                             \
-  { .s5 = { NULL } },                                             \
-  { .s5 = { NULL } },                                             \
-  { .s5 = { NULL } },                                             \
-  { .s5 = { NULL } },                                             \
-  { .s5 = { NULL } },                                             \
-  { .s5 = { NULL } },                                             \
-  { .s1 =  { config_check_intval, NUM_DL_HARQ_OKVALUES,8 } },     \
-  { .s1 =  { config_check_intval, NUM_UL_HARQ_OKVALUES,2 } },     \
-  { .s5 = { NULL } },                                             \
-  { .s5 = { NULL } },                                             \
-  { .s5 = { NULL } },                                             \
-  { .s3a = { config_checkstr_assign_integer, \
-             {"ssb_rsrp", "ssb_sinr", "cri_rsrp"}, \
-             {SSB_RSRP, SSB_SINR, CRI_RSRP}, \
-             3 } }, \
-  { .s5 = { NULL } },                                             \
-  { .s5 = { NULL } },                                             \
-}
+#define GNBPARAMS_CHECK                                                                                                          \
+  {                                                                                                                              \
+    {.s5 = {NULL}}, {.s5 = {NULL}}, {.s5 = {NULL}}, {.s2 = {config_check_intrange, TRACKING_AREA_CODE_OKRANGE}}, {.s5 = {NULL}}, \
+        {.s5 = {NULL}}, {.s5 = {NULL}}, {.s5 = {NULL}}, {.s5 = {NULL}}, {.s5 = {NULL}}, {.s5 = {NULL}}, {.s5 = {NULL}},          \
+        {.s5 = {NULL}}, {.s5 = {NULL}}, {.s5 = {NULL}}, {.s5 = {NULL}}, {.s5 = {NULL}}, {.s5 = {NULL}}, {.s5 = {NULL}},          \
+        {.s3a = {config_checkstr_assign_integer, {"none", "periodic", "aperiodic"}, {NO_SRS, PERIODIC_SRS, APERIODIC_SRS}, 3}},  \
+        {.s5 = {NULL}}, {.s5 = {NULL}}, {.s5 = {NULL}}, {.s5 = {NULL}}, {.s5 = {NULL}}, {.s5 = {NULL}}, {.s5 = {NULL}},          \
+        {.s5 = {NULL}}, {.s5 = {NULL}}, {.s5 = {NULL}}, {.s5 = {NULL}}, {.s5 = {NULL}},                                          \
+        {.s1 = {config_check_intval, NUM_DL_HARQ_OKVALUES, 8}}, {.s1 = {config_check_intval, NUM_UL_HARQ_OKVALUES, 2}},          \
+        {.s5 = {NULL}}, {.s5 = {NULL}}, {.s5 = {NULL}},                                                                          \
+        {.s3a = {config_checkstr_assign_integer, {"ssb_rsrp", "ssb_sinr", "cri_rsrp"}, {SSB_RSRP, SSB_SINR, CRI_RSRP}, 3}},      \
+        {.s5 = {NULL}}, {.s5 = {NULL}}, {.s5 = {NULL}}, {.s5 = {NULL}}, {.s5 = {NULL}}, {.s5 = {NULL}}, {.s5 = {NULL}},          \
+        {.s5 = {NULL}}, {.s5 = {NULL}},                                                                                          \
+  }
 
 /*-------------------------------------------------------------------------------------------------------------------------------------------------*/
 

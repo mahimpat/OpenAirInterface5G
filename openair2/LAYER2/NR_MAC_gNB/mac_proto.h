@@ -62,6 +62,12 @@ void nr_schedule_ue_spec(module_id_t module_id,
                          nfapi_nr_dl_tti_request_t *DL_req,
                          nfapi_nr_tx_data_request_t *TX_req);
 
+void nr_schedule_sps_dl(module_id_t module_id,
+                        frame_t frame,
+                        slot_t slot,
+                        nfapi_nr_dl_tti_request_t *DL_req,
+                        nfapi_nr_tx_data_request_t *TX_req);
+
 /* \brief default DL preprocessor */
 void nr_dlsch_preprocessor(gNB_MAC_INST *mac, post_process_pdsch_t *pp_pdsch);
 
@@ -569,7 +575,9 @@ void post_process_ulsch(gNB_MAC_INST *nr_mac,
                         post_process_pusch_t *pusch,
                         NR_UE_info_t *UE,
                         NR_sched_pusch_t *sched_pusch,
-                        int sched_srs);
+                        int sched_srs,
+                        rnti_t dci_rnti);
+void nr_schedule_sps_ul(module_id_t module_id, frame_t frame, slot_t slot, nfapi_nr_ul_dci_request_t *ul_dci_req);
 
 float nr_mac_get_snr(const nr_power_control_t *pc);
 float nr_mac_get_rssi(const nr_power_control_t *pc);

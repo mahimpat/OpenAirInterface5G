@@ -2272,6 +2272,8 @@ void fill_dci_pdu_rel15(const NR_UE_ServingCell_Info_t *servingCellInfo,
 
   case NR_UL_DCI_FORMAT_0_1:
     switch (rnti_type) {
+      case TYPE_CS_RNTI_: /* CG Type 2: same bit structure as C-RNTI format 0_1 */
+        /* fall through */
       case TYPE_C_RNTI_:
         LOG_D(NR_MAC, "Filling NR_UL_DCI_FORMAT_0_1 size %d format indicator %d\n", dci_size, dci_pdu_rel15->format_indicator);
         // Indicating a DL DCI format 1bit
@@ -2937,6 +2939,9 @@ void configure_UE_BWP(gNB_MAC_INST *nr_mac,
       ubwpd = servingCellConfig->uplinkConfig->initialUplinkBWP;
 
     DL_BWP->pdsch_Config = bwpd->pdsch_Config->choice.setup;
+    DL_BWP->sps_Config = (bwpd->sps_Config && bwpd->sps_Config->present == NR_SetupRelease_SPS_Config_PR_setup)
+                             ? bwpd->sps_Config->choice.setup
+                             : NULL;
     UL_BWP->configuredGrantConfig = ubwpd->configuredGrantConfig ? ubwpd->configuredGrantConfig->choice.setup : NULL;
     UL_BWP->pusch_Config = ubwpd->pusch_Config->choice.setup;
     UL_BWP->pucch_Config = ubwpd->pucch_Config->choice.setup;
@@ -2945,6 +2950,7 @@ void configure_UE_BWP(gNB_MAC_INST *nr_mac,
     DL_BWP->bwp_id = 0;
     UL_BWP->bwp_id = 0;
     DL_BWP->pdsch_Config = NULL;
+    DL_BWP->sps_Config = NULL;
     UL_BWP->pusch_Config = NULL;
     UL_BWP->pucch_Config = NULL;
     UL_BWP->srs_Config = NULL;
@@ -3058,8 +3064,20 @@ void configure_UE_BWP(gNB_MAC_INST *nr_mac,
     } else
       reset_sc_info(sc_info);
 
-    if (CellGroup && CellGroup->physicalCellGroupConfig)
+    if (CellGroup && CellGroup->physicalCellGroupConfig) {
       UE->pdsch_HARQ_ACK_Codebook = CellGroup->physicalCellGroupConfig->pdsch_HARQ_ACK_Codebook;
+      NR_SetupRelease_RNTI_Value_t *cs = CellGroup->physicalCellGroupConfig->cs_RNTI;
+      UE->cs_rnti = (cs && cs->present == NR_SetupRelease_RNTI_Value_PR_setup) ? (rnti_t)cs->choice.setup : 0;
+    }
+    /* In F1AP split the DU CellGroup may lack physicalCellGroupConfig->cs_RNTI
+     * (that lives in the CU-generated RRCReconfiguration sent straight to the UE).
+     * Fall back to deriving cs_rnti from the MAC radio_config so that
+     * nr_schedule_sps_dl/ul() can activate SPS/CG without waiting for the CU
+     * to explicitly forward the value via CUtoduRRCInformation. */
+    if (UE->cs_rnti == 0 && nr_mac->radio_config.sps_periodicity > 0) {
+      UE->cs_rnti = (rnti_t)(0x4001 + UE->uid);
+      LOG_I(NR_MAC, "[SPS] UE rnti=%04x uid=%d: cs_rnti fallback assigned %04x\n", UE->rnti, UE->uid, UE->cs_rnti);
+    }
 
     // setting PDCCH related structures for sched_ctrl
     sched_ctrl->search_space = get_searchspace(scc, bwpd, target_ss);

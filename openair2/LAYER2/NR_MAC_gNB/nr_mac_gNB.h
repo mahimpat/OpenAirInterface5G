@@ -226,7 +226,29 @@ typedef struct nr_mac_config_s {
   nr_beam_table_t bt;
   /// Spatial stream indexing for mapping onto RU ports. Needed for MU-MIMO
   uint16_t spatial_stream_index[MAX_NUM_SPATIAL_STREAMS];
+  /// DL SPS periodicity in ms (10/20/32/40/64/80/128/160/320/640). 0 = SPS disabled.
+  int sps_periodicity;
+  /// 5QI threshold for mini-slot DL scheduling. UEs whose DRB 5QI is <= this value
+  /// receive a 4-symbol typeB PDSCH (TDA index 6: S=4,L=4) instead of full-slot.
+  /// 0 = mini-slot scheduling disabled. Typical URLLC value: 5.
+  int mini_slot_5qi_threshold;
+  /// UL Configured Grant periodicity in ms (TS 38.321 §5.8.2). 0 = CG disabled.
+  /// Valid values: same set as DL SPS (10/20/32/40/64/80/128/160/320/640).
+  int cg_ul_periodicity;
+  /* TSCAI — Time Sensitive Communication Assistance Information (TS 23.501 §5.27.1).
+   * Burst Arrival Time (BAT) and flow periodicity provided by the TSN CNC via the
+   * 5GS control plane.  When tscai_dl_period_us > 0, SPS occasions are pinned to
+   * abs_slot % sps_period_slots == tscai_dl_offset_slots so that PDSCH delivery
+   * aligns with TSN burst arrivals at the DS-TT.  Same logic applies to UL CG. */
+  int tscai_dl_bat_ns; /* DL burst arrival time offset, nanoseconds (0 = unset) */
+  int tscai_dl_period_us; /* DL TSN flow period, microseconds (0 = TSCAI disabled) */
+  int tscai_ul_bat_ns; /* UL burst arrival time offset, nanoseconds (0 = unset) */
+  int tscai_ul_period_us; /* UL TSN flow period, microseconds (0 = TSCAI disabled) */
 } nr_mac_config_t;
+
+/// TDA table index for mini-slot DL: typeB, startSymbol=4, nrOfSymbols=4 (table 5.1.2.1.1-2 row 7).
+/// Requires CORESET to fit within symbols 0-3 (default CORESET0/1 satisfies this).
+#define NR_MINI_SLOT_TDA_IDX 6
 
 typedef struct NR_preamble_ue {
   uint8_t num_preambles;
@@ -615,6 +637,8 @@ typedef struct NR_UE_ul_harq {
   uint8_t ndi;
   uint8_t round;
   uint16_t feedback_slot;
+  bool is_cg; ///< true if this HARQ process was allocated by a CG occasion
+  uint16_t cg_timer_left; ///< slots remaining before configuredGrantTimer expires (0=expired)
 
   /// sched_pusch keeps information on MCS etc used for the initial transmission
   NR_sched_pusch_t sched_pusch;
@@ -827,6 +851,15 @@ typedef struct {
 /*! \brief UE list used by gNB to order UEs/CC for scheduling*/
 typedef struct NR_UE_info {
   rnti_t rnti;
+  rnti_t cs_rnti; ///< CS-RNTI for DL SPS and UL CG (TS 38.331 PhysicalCellGroupConfig::cs-RNTI), 0 if not configured
+  bool sps_dl_active; ///< true once the first SPS activation DCI has been sent
+  frame_t sps_dl_act_frame; ///< frame of first SPS activation (for occasion calculation)
+  slot_t sps_dl_act_slot; ///< slot  of first SPS activation
+  bool cg_ul_active; ///< true once the first CG UL grant has been issued (TS 38.321 §5.8.2)
+  frame_t cg_ul_act_frame; ///< frame of first CG UL grant (for occasion alignment)
+  slot_t cg_ul_act_slot; ///< slot  of first CG UL grant
+  int cg_ul_mcs; ///< MCS snapshotted at first CG activation; reused every occasion
+  bool cg_ul_confirmed; ///< true after UE sends ConfiguredGrantConfirmation MAC CE (0x37)
   uid_t uid; // unique ID of this UE
   /// scheduling control info
   nr_csi_report_t csi_report_template[MAX_CSI_REPORTCONFIG];
