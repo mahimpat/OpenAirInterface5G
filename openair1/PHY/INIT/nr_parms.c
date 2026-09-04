@@ -284,13 +284,31 @@ void nr_init_frame_parms(nfapi_nr_config_request_scf_t* cfg, NR_DL_FRAME_PARMS *
 
   fp->frame_type = cfg->cell_config.frame_duplex_type.value;
   fp->L_ssb = (((uint64_t) cfg->ssb_table.ssb_mask_list[0].ssb_mask.value) << 32) | cfg->ssb_table.ssb_mask_list[1].ssb_mask.value;
-  fp->N_RB_DL = cfg->carrier_config.dl_grid_size[cfg->ssb_config.scs_common.value].value;
-  fp->N_RB_UL = cfg->carrier_config.ul_grid_size[cfg->ssb_config.scs_common.value].value;
+
+  /* Determine the carrier SCS from dl_grid_size: find the highest numerology index
+   * with a non-zero carrier bandwidth. This decouples the data SCS from scs_common
+   * (which carries the SSB SCS), enabling mixed-numerology deployments such as
+   * SCS-60kHz data with SCS-30kHz SSB on FR1 bands. */
+  int carrier_mu = cfg->ssb_config.scs_common.value; // fallback to SSB SCS
+  for (int i = 4; i >= 0; i--) {
+    if (cfg->carrier_config.dl_grid_size[i].value > 0) {
+      carrier_mu = i;
+      break;
+    }
+  }
+
+  fp->N_RB_DL = cfg->carrier_config.dl_grid_size[carrier_mu].value;
+  fp->N_RB_UL = cfg->carrier_config.ul_grid_size[carrier_mu].value;
 
   int Ncp = NFAPI_CP_NORMAL;
-  int mu = cfg->ssb_config.scs_common.value;
+  int mu = carrier_mu;
 
-  LOG_I(PHY,"Initializing frame parms for mu %d, N_RB %d, Ncp %d\n", mu, fp->N_RB_DL, Ncp);
+  LOG_I(PHY,
+        "Initializing frame parms for carrier mu %d (SSB scs_common %d), N_RB %d, Ncp %d\n",
+        mu,
+        cfg->ssb_config.scs_common.value,
+        fp->N_RB_DL,
+        Ncp);
 
   if (Ncp == NFAPI_CP_EXTENDED)
     AssertFatal(mu == NR_MU_2,"Invalid cyclic prefix %d for numerology index %d\n", Ncp, mu);
@@ -351,16 +369,27 @@ int nr_init_frame_parms_ue(NR_DL_FRAME_PARMS *fp, fapi_nr_config_request_t* conf
 
   LOG_I(PHY, "Initializing frame parms: set nb_antenna_ports_gNB %d, tdd_config, %d, Nid_cell %d\n", fp->nb_antenna_ports_gNB, fp->tdd_config, fp->Nid_cell);
 
-  uint64_t dl_bw_khz = (12*config->carrier_config.dl_grid_size[config->ssb_config.scs_common])*(15<<config->ssb_config.scs_common);
+  /* Determine carrier SCS: find the non-zero dl_grid_size entry.
+   * This decouples data SCS from scs_common (SSB SCS), matching the gNB-side
+   * fix in nr_init_frame_parms() for SCS-60kHz data + SCS-30kHz SSB. */
+  int carrier_scs = config->ssb_config.scs_common;
+  for (int i = 4; i >= 0; i--) {
+    if (config->carrier_config.dl_grid_size[i] > 0) {
+      carrier_scs = i;
+      break;
+    }
+  }
+
+  uint64_t dl_bw_khz = (12 * config->carrier_config.dl_grid_size[carrier_scs]) * (15 << carrier_scs);
   fp->dl_CarrierFreq = ((dl_bw_khz>>1) + config->carrier_config.dl_frequency)*1000 ;
 
   LOG_D(PHY,"dl_bw_kHz %lu\n",dl_bw_khz);
   LOG_D(PHY,"dl_CarrierFreq %lu\n",fp->dl_CarrierFreq);
 
-  uint64_t ul_bw_khz = (12*config->carrier_config.ul_grid_size[config->ssb_config.scs_common])*(15<<config->ssb_config.scs_common);
+  uint64_t ul_bw_khz = (12 * config->carrier_config.ul_grid_size[carrier_scs]) * (15 << carrier_scs);
   fp->ul_CarrierFreq = ((ul_bw_khz>>1) + config->carrier_config.uplink_frequency)*1000 ;
 
-  fp->numerology_index = config->ssb_config.scs_common;
+  fp->numerology_index = carrier_scs;
   fp->N_RB_UL = config->carrier_config.ul_grid_size[fp->numerology_index];
   fp->N_RB_DL = config->carrier_config.dl_grid_size[fp->numerology_index];
   fp->N_RB_SL = config->carrier_config.sl_grid_size[fp->numerology_index];

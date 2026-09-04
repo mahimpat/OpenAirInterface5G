@@ -134,19 +134,25 @@ uint8_t set_ssb_case(int scs, int nr_band)
   uint8_t ssb_case = 0;
   switch (scs) {
     case 0:
-      ssb_case = 0; // case A
+      ssb_case = 0; // case A (15 kHz)
       break;
     case 1:
       if (nr_band == 5 || nr_band == 24 || nr_band == 66 || nr_band == 255)
-        ssb_case = 1; // case B
+        ssb_case = 1; // case B (30 kHz, specific bands)
       else
-        ssb_case = 2; // case C
+        ssb_case = 2; // case C (30 kHz, FR1 general)
+      break;
+    case 2:
+      // SCS-60kHz is not used for SSB in FR1. This path is hit when the caller
+      // passes the data SCS rather than the SSB SCS. For FR1 bands the SSB is
+      // always at 30 kHz (case C); return case C as a safe fallback.
+      ssb_case = 2; // case C
       break;
     case 3:
-      ssb_case = 3; // case D
+      ssb_case = 3; // case D (120 kHz, FR2)
       break;
     case 4:
-      ssb_case = 4; // case E
+      ssb_case = 4; // case E (240 kHz, FR2)
       break;
     default:
       AssertFatal(false, "Invalid sub-carrier spacing for SSB\n");
@@ -914,6 +920,38 @@ void get_samplerate_and_bw(int mu,
       break;
     default:
       AssertFatal(0==1,"N_RB %d not yet supported for numerology %d\n",n_rb,mu);
+    }
+  } else if (mu == 2) {
+    // FR1 SCS-60kHz (TS 38.101-1 Table 5.3.2-1). Sample rate equals 2×SCS×FFT_size;
+    // for the same channel BW the sample rate is identical to SCS-30kHz.
+    switch (n_rb) {
+      case 132: // 100 MHz
+        *sample_rate = 122.88e6;
+        *tx_bw = 100e6;
+        *rx_bw = 100e6;
+        break;
+      case 106: // 80 MHz
+        *sample_rate = 122.88e6;
+        *tx_bw = 80e6;
+        *rx_bw = 80e6;
+        break;
+      case 66: // 50 MHz
+        *sample_rate = 61.44e6;
+        *tx_bw = 50e6;
+        *rx_bw = 50e6;
+        break;
+      case 51: // 40 MHz
+        *sample_rate = 61.44e6;
+        *tx_bw = 40e6;
+        *rx_bw = 40e6;
+        break;
+      case 24: // 20 MHz
+        *sample_rate = 30.72e6;
+        *tx_bw = 20e6;
+        *rx_bw = 20e6;
+        break;
+      default:
+        AssertFatal(0 == 1, "N_RB %d not yet supported for numerology %d\n", n_rb, mu);
     }
   } else if (mu == 3) {
     switch(n_rb) {
