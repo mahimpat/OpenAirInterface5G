@@ -1598,6 +1598,19 @@ static int nr_ue_process_dci_dl_11(NR_UE_MAC_INST_t *mac,
   // the prepared dci is valid, we add it in the list
   dl_conf_req->pdu_type = FAPI_NR_DL_CONFIG_TYPE_DLSCH;
   dl_config->number_pdus++; // The DCI configuration is valid, we add it in the list
+
+  /* SPS state machine per TS 38.321 §5.8.1.3: NDI=1 activates, NDI=0 deactivates. */
+  if (rnti_type == TYPE_CS_RNTI_) {
+    if (dci->ndi == 1 && !mac->sps_dl_active) {
+      mac->sps_dl_active = true;
+      mac->sps_dl_act_frame = frame;
+      mac->sps_dl_act_slot = slot;
+      LOG_I(NR_MAC, "[%d.%d] SPS DL activated via CS-RNTI DCI (NDI=1)\n", frame, slot);
+    } else if (dci->ndi == 0 && mac->sps_dl_active) {
+      mac->sps_dl_active = false;
+      LOG_I(NR_MAC, "[%d.%d] SPS DL deactivated via CS-RNTI DCI (NDI=0)\n", frame, slot);
+    }
+  }
   return 0;
 }
 

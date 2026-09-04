@@ -852,7 +852,9 @@ typedef struct {
 typedef struct NR_UE_info {
   rnti_t rnti;
   rnti_t cs_rnti; ///< CS-RNTI for DL SPS and UL CG (TS 38.331 PhysicalCellGroupConfig::cs-RNTI), 0 if not configured
-  bool sps_dl_active; ///< true once the first SPS activation DCI has been sent
+  bool sps_dl_active; ///< true once the first SPS activation DCI (NDI=1) has been sent
+  bool sps_dl_deactivating; ///< next SPS occasion sends deactivation DCI (NDI=0)
+  int sps_dl_noinput_count; ///< consecutive SPS occasions with no queued data
   frame_t sps_dl_act_frame; ///< frame of first SPS activation (for occasion calculation)
   slot_t sps_dl_act_slot; ///< slot  of first SPS activation
   bool cg_ul_active; ///< true once the first CG UL grant has been issued (TS 38.321 §5.8.2)

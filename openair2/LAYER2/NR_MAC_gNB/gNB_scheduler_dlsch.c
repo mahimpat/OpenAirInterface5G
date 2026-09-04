@@ -1350,6 +1350,11 @@ void post_process_dlsch(gNB_MAC_INST *nr_mac,
                                                        0,
                                                        false);
 
+  /* SPS CS-RNTI: NDI carries activation/deactivation semantics (TS 38.321 §5.8.1.3),
+   * not the HARQ toggle. NDI=1 activates/re-activates; NDI=0 deactivates. */
+  if (rnti_type == TYPE_CS_RNTI_)
+    dci_payload.ndi = UE->sps_dl_deactivating ? 0 : 1;
+
   LOG_D(NR_MAC,
         "%4d.%2d DCI type 1 payload: freq_alloc %d (%d,%d,%d), "
         "nrOfLayers %d, time_alloc %d, vrb to prb %d, mcs %d tb_scaling %d ndi %d rv %d tpc %d ti %d\n",
@@ -1475,8 +1480,22 @@ void nr_schedule_sps_dl(module_id_t module_id,
     }
 
     update_dlsch_buffer(frame, slot, UE);
-    if (sched_ctrl->num_total_bytes == 0)
-      continue;
+    if (sched_ctrl->num_total_bytes == 0) {
+      if (UE->sps_dl_active && !UE->sps_dl_deactivating) {
+        /* Count consecutive idle SPS occasions; deactivate after 2 misses
+         * (TS 38.321 §5.8.1 requires explicit deactivation DCI). */
+        if (++UE->sps_dl_noinput_count >= 2) {
+          UE->sps_dl_deactivating = true;
+          UE->sps_dl_noinput_count = 0;
+          LOG_I(NR_MAC, "[SPS][UE %04x][%4d.%2d] no data for 2 occasions — sending deactivation DCI\n",
+                UE->rnti, frame, slot);
+        }
+      }
+      if (!UE->sps_dl_deactivating)
+        continue;
+    } else {
+      UE->sps_dl_noinput_count = 0;
+    }
 
     if (sched_ctrl->available_dl_harq.head < 0)
       continue;
@@ -1530,14 +1549,12 @@ void nr_schedule_sps_dl(module_id_t module_id,
     if (!get_rb_alloc(1, rbSize, dl_bwp->BWPStart, dl_bwp->BWPSize, vrb_map, slbitmap, &rbStart, &rbSize_alloc))
       continue;
 
-    /* Build candidate — use C-RNTI so the UE handles the DCI normally.
-     * True CS-RNTI would require SPS activation/monitoring on the UE side;
-     * scheduling with C-RNTI at TSCAI-aligned slots achieves the same
-     * latency benefit for research measurement purposes. */
+    /* Build candidate with CS-RNTI (TS 38.321 §5.8.1): NDI=1 activates/re-activates,
+     * NDI=0 deactivates — see post_process_dlsch for the NDI override. */
     int csi_pm_index = get_pm_index(mac, UE, dl_bwp->dci_format, csi_ri + 1, ant->XP);
     nr_dl_candidate_t cand = {
         .UE = UE,
-        .rnti = UE->rnti,
+        .rnti = UE->cs_rnti,
         .is_retx = false,
         .retx_harq_pid = -1,
         .pending_bytes = sched_ctrl->num_total_bytes,
@@ -1583,31 +1600,42 @@ void nr_schedule_sps_dl(module_id_t module_id,
     if (!commit_alloc(&params, &cand))
       continue;
 
-    /* Anchor SPS timing on first successful activation */
-    if (!UE->sps_dl_active) {
-      UE->sps_dl_active = true;
-      UE->sps_dl_act_frame = frame;
-      UE->sps_dl_act_slot = slot;
-    }
-
     /* Propagate CCE/PUCCH allocation back to sched_ctrl (used by post_process_dlsch logging) */
     sched_ctrl->cce_index = cand.alloc_cce_index;
     sched_ctrl->aggregation_level = cand.alloc_aggregation_level;
     sched_ctrl->sched_pdcch = cand.alloc_sched_pdcch;
 
-    LOG_I(NR_MAC,
-          "[SPS][UE %04x][CS-RNTI %04x][%4d.%2d] SPS DL occasion: HARQ PID %d MCS %d RBs [%d..%d] TBS %d\n",
-          UE->rnti,
-          UE->cs_rnti,
-          frame,
-          slot,
-          cand.sched_pdsch.dl_harq_pid,
-          mcs,
-          rbStart,
-          rbStart + rbSize_alloc - 1,
-          tb_size);
+    if (UE->sps_dl_deactivating) {
+      LOG_I(NR_MAC,
+            "[SPS][UE %04x][CS-RNTI %04x][%4d.%2d] SPS DL deactivation DCI sent (NDI=0)\n",
+            UE->rnti, UE->cs_rnti, frame, slot);
+    } else {
+      LOG_I(NR_MAC,
+            "[SPS][UE %04x][CS-RNTI %04x][%4d.%2d] SPS DL %s: HARQ PID %d MCS %d RBs [%d..%d] TBS %d\n",
+            UE->rnti,
+            UE->cs_rnti,
+            frame,
+            slot,
+            UE->sps_dl_active ? "occasion" : "activation",
+            cand.sched_pdsch.dl_harq_pid,
+            mcs,
+            rbStart,
+            rbStart + rbSize_alloc - 1,
+            tb_size);
+    }
 
     post_process_dlsch(mac, &pp_pdsch, UE, &cand.sched_pdsch, &cand);
+
+    if (UE->sps_dl_deactivating) {
+      /* Deactivation DCI sent — clear SPS state; UE will deactivate on NDI=0. */
+      UE->sps_dl_active = false;
+      UE->sps_dl_deactivating = false;
+    } else if (!UE->sps_dl_active) {
+      /* Anchor SPS timing on first successful activation. */
+      UE->sps_dl_active = true;
+      UE->sps_dl_act_frame = frame;
+      UE->sps_dl_act_slot = slot;
+    }
   }
 }
 
